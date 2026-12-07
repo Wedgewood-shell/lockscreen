@@ -241,7 +241,20 @@ class NestedTest(unittest.TestCase):
                 # Between the green desktop and the blue-magenta wallpaper.
                 return 70 <= px[1] <= 190
 
-            qml = self.fixture_locker(liveWallpaper=True)
+            # Records when the wallpaper is switched, as wallpaperctl would be.
+            modes = self.temp / "wallpaper-modes"
+            ctl = self.temp / "wallpaperctl"
+            ctl.write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$(date +%s.%N)\" >> '{modes}'\n")
+            ctl.chmod(0o700)
+
+            def mode_time(mode):
+                for line in modes.read_text().splitlines() if modes.exists() else []:
+                    name, at = line.split()
+                    if name == mode:
+                        return float(at)
+                return None
+
+            qml = self.fixture_locker(liveWallpaper=True, wallpaperCommand=str(ctl))
             with self.process(["quickshell", "--path", str(qml)], self.env, "lock.log") as locker:
                 # The desktop fades out over the wallpaper, and the lock is not confirmed until
                 # the transition has finished.
@@ -252,15 +265,27 @@ class NestedTest(unittest.TestCase):
                     if is_blend(px):
                         blends += 1
                         secure_while_blending |= self.lock_secure(qml)
+                secure_at = time.time()
                 self.assertGreater(blends, 0, "no fade between the desktop and the wallpaper")
                 self.assertFalse(secure_while_blending, "lock confirmed while the desktop was visible")
                 wait_until(lambda: self.lock_secure(qml))
                 self.assertTrue(is_wallpaper(self.pixel()), "desktop visible after the lock")
+                # The wallpaper switches with the transition, not after the lock is confirmed.
+                lock_at = mode_time("lock")
+                self.assertIsNotNone(lock_at, "wallpaper not switched to Lock mode")
+                self.assertLess(lock_at, secure_at - 0.5, "wallpaper switched only after the lock")
 
                 self.key("key", "Tab", "space")
                 time.sleep(0.35)
+                submitted_at = time.time()
                 self.type_and_submit("fixture-pass")
                 self.assertEqual(locker.wait(timeout=5), 0)
+                released_at = time.time()
+            unlock_at = mode_time("unlock")
+            self.assertIsNotNone(unlock_at, "wallpaper not switched back to Normal mode")
+            # Sent as the lock is released (after the lock screen fades), with the desktop zoom.
+            self.assertGreater(unlock_at, submitted_at + 0.15)
+            self.assertLessEqual(unlock_at, released_at)
             # The desktop fades back in.
             blends = 0
             end = time.monotonic() + 6

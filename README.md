@@ -61,7 +61,7 @@ With the Niri fork's `show-under-lock-screen` [layer rule](https://github.com/We
 | Variable | Effect |
 | --- | --- |
 | `WEDGEWOOD_LIVE_WALLPAPER=1` | Draw a translucent lock surface over the wallpaper instead of the bundled image. |
-| `WEDGEWOOD_WALLPAPERCTL` | Executable called with `lock` once the lock is secure, and `unlock` after authenticating (for example, `wallpaperctl`). |
+| `WEDGEWOOD_WALLPAPERCTL` | Executable called with `lock` as locking starts and `unlock` as the lock is released, in step with Niri's lock transitions (for example, `wallpaperctl`). |
 | `WEDGEWOOD_UNLOCK_COMMAND` | Shell command run after authenticating, such as unlocking a keyring. |
 
 After unlocking a boot lock, the locker runs `WEDGEWOOD_UNLOCK_COMMAND` and only then removes `niri-started-locked`. `wedgewood-boot-locked` reports whether the current Niri is still boot-locked, so session helpers can wait for sign-in. For example, gate autostart apps on it so their keyring requests don't prompt beneath the lock.

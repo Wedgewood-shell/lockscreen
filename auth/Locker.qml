@@ -90,7 +90,6 @@ Scope {
             root.waitingForResponse = false;
             if (result === PamResult.Success && sessionLock.secure) {
                 root.authenticated = true;
-                root.wallpaper("unlock");
                 if (root.bootLockAck !== "")
                     Quickshell.execDetached(["/bin/sh", "-c", (root.unlockCommand || ":") + "\nrm -f -- \"$1\"",
                                              "sh", root.bootLockAck]);
@@ -111,6 +110,8 @@ Scope {
         id: releaseLock
         interval: 200
         onTriggered: {
+            // Together with the compositor's unlock transition, as the desktop zooms back in.
+            root.wallpaper("unlock");
             sessionLock.locked = false;
             Qt.callLater(Qt.quit);
         }
@@ -133,15 +134,19 @@ Scope {
         }
     }
 
+    // Switch the wallpaper as the lock starts, together with the compositor's lock transition,
+    // not after it is confirmed (which waits for the transition to finish).
+    Component.onCompleted: {
+        if (account.length > 0)
+            wallpaper("lock");
+    }
+
     WlSessionLock {
         id: sessionLock
         locked: root.account.length > 0
 
         onSecureChanged: {
-            if (!secure)
-                return;
-            root.wallpaper("lock");
-            if (root.autoStart)
+            if (secure && root.autoStart)
                 root.submit("");
         }
 
