@@ -18,24 +18,40 @@ ShellRoot {
                                      || Greetd.state === GreetdState.Launched
     readonly property bool choosingAccount: account === "" && Greetd.state === GreetdState.Inactive
 
-    Component.onCompleted: Quickshell.watchFiles = false
+    readonly property string lastUser: Quickshell.env("WEDGEWOOD_LAST_USER").trim()
+
+    Component.onCompleted: {
+        Quickshell.watchFiles = false;
+        if (validName(lastUser) && Greetd.available)
+            autoSignIn.start();
+    }
+
+    function validName(name: string): bool {
+        return /^[A-Za-z_][A-Za-z0-9_.@-]*\$?$/.test(name);
+    }
+
+    function selectAccount(name: string): void {
+        autoSignIn.stop();
+        if (!choosingAccount || !Greetd.available)
+            return;
+        if (!validName(name)) {
+            feedbackIsError = true;
+            feedback = qsTr("Enter your Linux username.");
+            return;
+        }
+        feedbackIsError = false;
+        feedback = qsTr("Contacting the login service…");
+        account = name;
+        deadline.restart();
+        Greetd.createSession(name);
+    }
 
     function submit(response: string): void {
         if (!Greetd.available)
             return;
 
         if (choosingAccount) {
-            const name = response.trim();
-            if (!/^[A-Za-z_][A-Za-z0-9_.@-]*\$?$/.test(name)) {
-                feedbackIsError = true;
-                feedback = qsTr("Enter your Linux username.");
-                return;
-            }
-            feedbackIsError = false;
-            feedback = qsTr("Contacting the login service…");
-            account = name;
-            deadline.restart();
-            Greetd.createSession(name);
+            selectAccount(response.trim());
         } else if (waitingForResponse && Greetd.state === GreetdState.Authenticating) {
             waitingForResponse = false;
             feedbackIsError = false;
@@ -49,8 +65,23 @@ ShellRoot {
         deadline.stop();
         waitingForResponse = false;
         account = "";
-        feedbackIsError = true;
+        feedbackIsError = message !== "";
         feedback = message;
+    }
+
+    function changeUser(): void {
+        autoSignIn.stop();
+        // Only cancel at a prompt, when no PAM reply is still in flight.
+        if (waitingForResponse && Greetd.state === GreetdState.Authenticating) {
+            Greetd.cancelSession();
+            reset("");
+        }
+    }
+
+    Timer {
+        id: autoSignIn
+        interval: 650
+        onTriggered: root.selectAccount(root.lastUser)
     }
 
     // A broken socket or abandoned PAM conversation should not leave the greeter frozen.
@@ -94,7 +125,7 @@ ShellRoot {
             root.feedback = qsTr("Starting Niri…");
             root.feedbackIsError = false;
             deadline.restart();
-            Greetd.launch(["/usr/bin/niri-session"], ["XDG_SESSION_TYPE=wayland",
+            Greetd.launch(["/usr/local/bin/wedgewood-session"], ["XDG_SESSION_TYPE=wayland",
                           "XDG_CURRENT_DESKTOP=niri", "XDG_SESSION_DESKTOP=niri"], true);
         }
     }
@@ -122,10 +153,14 @@ ShellRoot {
             actionOnly: !root.choosingAccount && !root.waitingForResponse
             feedback: Greetd.available ? root.feedback : qsTr("The greetd socket is not available.")
             feedbackIsError: !Greetd.available || root.feedbackIsError
+            alternateAction: autoSignIn.running || root.waitingForResponse ? qsTr("Use another account") : ""
+            onAlternateRequested: root.changeUser()
             onSubmitted: response => root.submit(response)
             onEditing: {
-                if (root.choosingAccount)
+                if (root.choosingAccount) {
+                    autoSignIn.stop();
                     root.feedback = "";
+                }
             }
         }
     }

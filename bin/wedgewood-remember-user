@@ -1,0 +1,19 @@
+#!/bin/sh
+# Called only by greetd's optional PAM open_session hook. Stores a username, not a credential.
+set -eu
+[ "$(/usr/bin/id -u)" = 0 ] || exit 1
+[ "${PAM_SERVICE:-}" = greetd ] && [ "${PAM_TYPE:-}" = open_session ] || exit 0
+name=${PAM_USER:-}
+case "$name" in
+    ''|greeter|root|*[!a-zA-Z0-9_.@\$-]*) exit 0 ;;
+esac
+uid=$(/usr/bin/id -u -- "$name") || exit 1
+[ "$uid" -ge 1000 ] && [ "$uid" -ne 65534 ] || exit 0
+
+state=/var/lib/wedgewood-access
+umask 077
+tmp=$(/usr/bin/mktemp "$state/.last-user.XXXXXXXX")
+trap '/usr/bin/rm -f -- "$tmp"' EXIT
+printf '%s\n' "$name" > "$tmp"
+/usr/bin/chmod 0644 "$tmp"
+/usr/bin/mv -fT -- "$tmp" "$state/last-user"

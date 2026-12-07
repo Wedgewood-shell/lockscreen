@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${GREETD_SOCK:-}" ] || [ "$(/usr/bin/id -u)" -eq 0 ]; then
+    printf '%s\n' 'wedgewood-greeter-ui: run as the unprivileged greetd user.' >&2
+    exit 1
+fi
+
+WEDGEWOOD_LAST_USER=
+state=/var/lib/wedgewood-access/last-user
+if [ -r "$state" ]; then
+    IFS= read -r WEDGEWOOD_LAST_USER < "$state" || WEDGEWOOD_LAST_USER=
+fi
+export WEDGEWOOD_LAST_USER
+export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
+ulimit -c 0
+exec /usr/bin/quickshell --path /usr/local/share/wedgewood-access/greeter.qml

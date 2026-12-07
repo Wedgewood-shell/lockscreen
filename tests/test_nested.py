@@ -120,7 +120,14 @@ class NestedTest(unittest.TestCase):
         wait_until(lambda: "unlocking session" in (self.temp / "niri.log").read_text())
 
     def test_greeter_protocol(self):
-        env = dict(self.env, GREETD_SOCK=str(self.temp / "greetd.sock"))
+        self.check_greeter_protocol(remembered=False)
+
+    def test_greeter_remembers_user(self):
+        self.check_greeter_protocol(remembered=True)
+
+    def check_greeter_protocol(self, remembered):
+        env = dict(self.env, GREETD_SOCK=str(self.temp / "greetd.sock"),
+                   WEDGEWOOD_LAST_USER="fixture-user" if remembered else "")
         with socket.socket(socket.AF_UNIX) as server:
             server.settimeout(7)
             server.bind(env["GREETD_SOCK"])
@@ -140,9 +147,10 @@ class NestedTest(unittest.TestCase):
 
                     wait_until(lambda: "Wedgewood Sign In" in subprocess.check_output(
                         [NIRI, "msg", "--json", "windows"], env=env, text=True, timeout=2))
-                    def authenticate(token):
-                        time.sleep(0.35)
-                        self.type_and_submit("fixture-user")
+                    def authenticate(token, type_username=True):
+                        if type_username:
+                            time.sleep(0.35)
+                            self.type_and_submit("fixture-user")
                         self.assertEqual(receive(), {"type": "create_session", "username": "fixture-user"})
                         reply(type="auth_message", auth_message_type="info", auth_message="Authentication required.")
                         self.assertEqual(receive(), {"type": "post_auth_message_response"})
@@ -151,7 +159,7 @@ class NestedTest(unittest.TestCase):
                         self.type_and_submit(token)
                         self.assertEqual(receive(), {"type": "post_auth_message_response", "response": token})
 
-                    authenticate("wrong-fixture-token")
+                    authenticate("wrong-fixture-token", type_username=not remembered)
                     reply(type="error", error_type="auth_error", description="Authentication failed.")
                     self.assertEqual(receive(), {"type": "cancel_session"})
                     reply(type="success")
@@ -159,7 +167,7 @@ class NestedTest(unittest.TestCase):
                     reply(type="success")
                     launch = receive()
                     self.assertEqual(launch["type"], "start_session")
-                    self.assertEqual(launch["cmd"], ["/usr/bin/niri-session"])
+                    self.assertEqual(launch["cmd"], ["/usr/local/bin/wedgewood-session"])
                     reply(type="success")
                     self.assertEqual(greeter.wait(timeout=4), 0)
 

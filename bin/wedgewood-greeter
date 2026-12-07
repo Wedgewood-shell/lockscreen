@@ -8,4 +8,4 @@ fi
 
 export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
 ulimit -c 0
-exec /usr/bin/cage -s -- /usr/bin/quickshell --path /usr/local/share/wedgewood-access/greeter.qml
+exec /usr/bin/cage -s -- /usr/local/bin/wedgewood-greeter-ui

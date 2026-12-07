@@ -1,0 +1,3 @@
+#!/bin/sh
+# Keep the login shell and session startup messages off the greeter VT.
+exec /usr/bin/systemd-cat --identifier=wedgewood-niri /usr/bin/niri-session

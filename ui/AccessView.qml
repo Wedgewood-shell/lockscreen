@@ -19,7 +19,9 @@ Item {
     property bool secretPrompt: true
     property bool actionOnly: false
     property bool acceptingInput: true
+    property string alternateAction: ""
 
+    signal alternateRequested()
     signal submitted(string response, int sessionIndex)
     signal editing()
 
@@ -269,6 +271,19 @@ Item {
                             border.color: submitButton.activeFocus ? Theme.text : "transparent"
                             border.width: 2
                         }
+                    }
+
+                    Button {
+                        id: alternateButton
+                        objectName: "alternateButton"
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: root.alternateAction !== ""
+                        text: root.alternateAction
+                        flat: true
+                        palette.buttonText: Theme.accent
+                        palette.button: Theme.field
+                        palette.mid: Theme.line
+                        onClicked: root.alternateRequested()
                     }
 
                     Label {

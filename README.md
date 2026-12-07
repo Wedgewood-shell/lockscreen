@@ -30,7 +30,15 @@ This release locks on demand; it does not replace an existing idle, suspend, or 
 2. Back up `/etc/greetd/config.toml`, then install the sample there or merge the `default_session` settings. Keep greetd's distribution-provided PAM configuration. The launcher starts Cage to host the greeter; that session exits at handoff so greetd can start Niri.
 3. From an available text console, switch boot services to `greetd.service` using your distribution's instructions. Don't start it alongside your existing display manager on the same seat. The first login should be tested from a spare machine or VM. To roll back, switch back to the previous service and restore the config backup from a text console.
 
-Enter your Linux username; the greeter then displays the authentication prompts supplied by greetd. There is no desktop chooser in the real greeter: it always starts Niri.
+Enter your Linux username; the greeter then displays the authentication prompts supplied by greetd. There is no desktop chooser: it always starts Niri. The `wedgewood-session` launcher sends startup output to the journal (`journalctl -t wedgewood-niri`) rather than the login VT. Greetd still switches VT modes during handoff, so a brief blank frame may remain.
+
+To remember the last signed-in account, optionally append this to `/etc/pam.d/greetd` **after** the normal session stack:
+
+```pam
+session optional pam_exec.so quiet type=open_session seteuid /usr/local/bin/wedgewood-remember-user
+```
+
+This records only the authenticated username in `/var/lib/wedgewood-access/last-user`. Starting authentication automatically does not bypass PAM; it lets the password prompt or a configured face-authentication module run immediately. Use **Use another account** at the prompt to sign in as someone else.
 
 ## Verification
 
