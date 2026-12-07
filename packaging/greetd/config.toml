@@ -1,0 +1,7 @@
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/local/bin/wedgewood-greeter"
+# Confirm this matches the unprivileged service account installed by greetd.
+user = "greeter"

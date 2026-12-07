@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${WAYLAND_DISPLAY:-}" ] || [ -z "${NIRI_SOCKET:-}" ]; then
+    printf '%s\n' 'wedgewood-lock: run this inside your Niri session.' >&2
+    exit 1
+fi
+if [ ! -r /etc/pam.d/wedgewood-access ]; then
+    printf '%s\n' 'wedgewood-lock: install /etc/pam.d/wedgewood-access before locking.' >&2
+    exit 1
+fi
+
+# Use the real Unix account, not a login-name environment variable.
+WEDGEWOOD_LOCK_ACCOUNT=$(/usr/bin/id -un)
+export WEDGEWOOD_LOCK_ACCOUNT
+export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
+ulimit -c 0
+exec /usr/bin/quickshell --no-duplicate --path /usr/local/share/wedgewood-access/lock.qml

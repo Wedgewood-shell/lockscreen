@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+if [ -z "${GREETD_SOCK:-}" ] || [ "$(/usr/bin/id -u)" -eq 0 ]; then
+    printf '%s\n' 'wedgewood-greeter: run as the unprivileged user configured in greetd.' >&2
+    exit 1
+fi
+
+export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
+ulimit -c 0
+exec /usr/bin/cage -s -- /usr/bin/quickshell --path /usr/local/share/wedgewood-access/greeter.qml

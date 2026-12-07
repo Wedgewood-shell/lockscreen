@@ -1,0 +1,4 @@
+// Add this inside your existing binds block, replacing any existing Super+Alt+L entry.
+Super+Alt+L hotkey-overlay-title="Lock the screen" {
+    spawn "/usr/local/bin/wedgewood-lock"
+}

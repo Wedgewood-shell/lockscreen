@@ -1,0 +1,4 @@
+#%PAM-1.0
+# Arch Linux: reuse the system password policy (including pam_faillock).
+# This service authenticates the current session owner; it does not open a PAM session.
+auth include system-auth
