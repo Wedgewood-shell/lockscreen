@@ -1,3 +1,29 @@
 #!/bin/sh
-# Keep the login shell and session startup messages off the greeter VT.
+set -eu
+
+if [ "${1:-}" = --locked ]; then
+    # Unauthenticated boot session: start Niri already locked, or don't start it at all.
+    # A refusal ends this session, and greetd falls back to its normal greeter.
+    fail() {
+        printf 'wedgewood-session: refusing the locked boot session: %s\n' "$1" >&2
+        exit 1
+    }
+    [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ] \
+        || fail 'no private XDG_RUNTIME_DIR'
+    /usr/bin/niri --supports-start-locked >/dev/null 2>&1 || fail '/usr/bin/niri cannot start locked'
+    [ -x /usr/local/bin/wedgewood-lock ] || fail 'wedgewood-lock is not installed'
+    [ -r /etc/pam.d/wedgewood-access ] || fail '/etc/pam.d/wedgewood-access is missing'
+    if /usr/bin/systemctl --user -q is-active niri.service; then
+        fail 'a Niri session is already running'
+    fi
+    request="$XDG_RUNTIME_DIR/niri-start-locked"
+    rm -f -- "$XDG_RUNTIME_DIR/niri-started-locked"
+    : > "$request" || fail 'cannot write the start-locked request'
+    [ -f "$request" ] || fail 'cannot write the start-locked request'
+elif [ "$#" -gt 0 ]; then
+    printf '%s\n' 'usage: wedgewood-session [--locked]' >&2
+    exit 2
+fi
+
+# Keep the login shell and session startup messages off the login VT.
 exec /usr/bin/systemd-cat --identifier=wedgewood-niri /usr/bin/niri-session

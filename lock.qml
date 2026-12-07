@@ -9,5 +9,9 @@ ShellRoot {
 
     Locker {
         account: Quickshell.env("WEDGEWOOD_LOCK_ACCOUNT")
+        autoStart: Quickshell.env("WEDGEWOOD_LOCK_AUTOSTART") === "1"
+        liveWallpaper: Quickshell.env("WEDGEWOOD_LIVE_WALLPAPER") === "1"
+        wallpaperCommand: Quickshell.env("WEDGEWOOD_WALLPAPERCTL") ?? ""
+        unlockCommand: Quickshell.env("WEDGEWOOD_UNLOCK_COMMAND") ?? ""
     }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run under xvfb-run: exercises the real Wayland lock with a private PAM service,
-and exercises the greetd client's wire protocol with a fixture, not the daemon.
+Niri's boot lock with a live wallpaper beneath it, and the greetd client's wire
+protocol with a fixture, not the daemon.
 """
 
 import json
@@ -18,6 +19,29 @@ from contextlib import contextmanager
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 NIRI = os.getenv("NIRI_TEST_BIN", "niri")
 
+# A background-layer client cycling blue to magenta (green stays low), and a
+# fullscreen green "desktop" window that must never show through the lock.
+WALLPAPER_QML = """import QtQuick
+import Quickshell
+import Quickshell.Wayland
+ShellRoot {
+    PanelWindow {
+        property real hue: 0.62
+        anchors { top: true; bottom: true; left: true; right: true }
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Background
+        WlrLayershell.namespace: "test-wallpaper"
+        color: Qt.hsva(hue, 0.9, 0.9, 1)
+        NumberAnimation on hue { from: 0.62; to: 0.92; duration: 1200; loops: Animation.Infinite }
+    }
+}
+"""
+DESKTOP_QML = """import Quickshell
+ShellRoot {
+    FloatingWindow { title: "test-desktop"; color: "#00ff00"; fullscreen: true }
+}
+"""
+
 
 def wait_until(predicate, seconds=7):
     end = time.monotonic() + seconds
@@ -27,6 +51,14 @@ def wait_until(predicate, seconds=7):
             return value
         time.sleep(0.08)
     raise AssertionError("timed out waiting for condition")
+
+
+def is_wallpaper(px):
+    return px[1] < 70 and max(px[0], px[2]) > 110
+
+
+def is_desktop(px):
+    return px[1] > 190 and px[0] < 70 and px[2] < 70
 
 
 class NestedTest(unittest.TestCase):
@@ -52,21 +84,30 @@ class NestedTest(unittest.TestCase):
         if not os.getenv("DISPLAY") or os.getenv("WEDGEWOOD_NESTED_TEST") != "1":
             self.skipTest("run via `make test-nested` (isolated Xvfb display)")
         self.temp = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
-        runtime = self.temp / "run"
-        runtime.mkdir(mode=0o700)
-        config = self.temp / "niri.kdl"
-        config.touch()
+        self.runtime = self.temp / "run"
+        self.runtime.mkdir(mode=0o700)
         env = os.environ.copy()
         for key in ("WAYLAND_DISPLAY", "WAYLAND_SOCKET", "NIRI_SOCKET", "QT_QPA_PLATFORM", "GREETD_SOCK"):
             env.pop(key, None)
-        env.update(XDG_RUNTIME_DIR=str(runtime), LIBGL_ALWAYS_SOFTWARE="1", QS_DISABLE_CRASH_HANDLER="1")
-        self.enterContext(self.process([NIRI, "-c", str(config)], env, "niri.log"))
-        sock = wait_until(lambda: next(iter(runtime.glob("niri.*.sock")), None))
-        wayland = wait_until(lambda: next((p for p in runtime.glob("wayland-*") if p.is_socket()), None))
-        env.update(NIRI_SOCKET=str(sock), WAYLAND_DISPLAY=wayland.name, QT_QPA_PLATFORM="wayland")
+        env.update(XDG_RUNTIME_DIR=str(self.runtime), LIBGL_ALWAYS_SOFTWARE="1", QS_DISABLE_CRASH_HANDLER="1")
         self.env = env
-        subprocess.check_call(["xdotool", "search", "--sync", "--onlyvisible", "--class", "niri", "windowfocus"],
-                              timeout=5)
+
+    def start_niri(self, config_text=""):
+        config = self.temp / "niri.kdl"
+        config.write_text(config_text)
+        self.niri = self.enterContext(self.process([NIRI, "-c", str(config)], self.env, "niri.log"))
+        sock = wait_until(lambda: next(iter(self.runtime.glob("niri.*.sock")), None))
+        wayland = wait_until(lambda: next((p for p in self.runtime.glob("wayland-*") if p.is_socket()), None))
+        self.env.update(NIRI_SOCKET=str(sock), WAYLAND_DISPLAY=wayland.name, QT_QPA_PLATFORM="wayland")
+        self.window = subprocess.check_output(
+            ["xdotool", "search", "--sync", "--onlyvisible", "--class", "niri"], text=True, timeout=5).split()[0]
+        subprocess.check_call(["xdotool", "windowfocus", self.window], timeout=5)
+
+    def pixel(self):
+        # A corner of the nested output: outside the lock screen's centered card.
+        raw = subprocess.check_output(["import", "-silent", "-window", self.window, "-crop", "1x1+30+30",
+                                       "-depth", "8", "rgb:-"], timeout=5)
+        return tuple(raw[:3])
 
     def key(self, *args):
         subprocess.run(["xdotool", *args], check=True, timeout=5)
@@ -80,30 +121,40 @@ class NestedTest(unittest.TestCase):
                               env=self.env, capture_output=True, text=True, timeout=2)
         return proc.returncode == 0 and "true" in proc.stdout.lower()
 
-    def test_lock_with_private_pam(self):
-        # This service never reads the host shadow database or uses a real password.
+    def write_qml(self, name, text):
+        path = self.temp / name
+        path.write_text(text)
+        return path
+
+    def fixture_locker(self, **props):
+        """A locker on a temporary PAM service that never reads host credentials."""
         module = self.temp / "check-token"
-        attempt = self.temp / "pam-attempted"
+        self.attempt = self.temp / "pam-attempted"
         module.write_text("#!/usr/bin/python3\nimport sys\nfrom pathlib import Path\n"
                           "ok = sys.stdin.buffer.read().rstrip(b'\\x00') == b'fixture-pass'\n"
-                          f"Path({str(attempt)!r}).touch()\nraise SystemExit(0 if ok else 1)\n")
+                          f"Path({str(self.attempt)!r}).touch()\nraise SystemExit(0 if ok else 1)\n")
         module.chmod(0o700)
         (self.temp / "fixture").write_text(f"auth required pam_exec.so expose_authtok {module}\n")
+        for folder in ("auth", "ui", "assets"):
+            if not (self.temp / folder).exists():
+                (self.temp / folder).symlink_to(ROOT / folder, target_is_directory=True)
         # Test-only configuration supplies a temporary PAM directory. Production never does.
-        qml = self.temp / "test-lock.qml"
-        (self.temp / "auth").symlink_to(ROOT / "auth", target_is_directory=True)
-        (self.temp / "ui").symlink_to(ROOT / "ui", target_is_directory=True)
-        (self.temp / "assets").symlink_to(ROOT / "assets", target_is_directory=True)
-        qml.write_text('import Quickshell\nimport "auth"\n'
-                       'ShellRoot { Locker { account: ' + json.dumps(pwd.getpwuid(os.getuid()).pw_name)
-                       + '; pamDirectory: ' + json.dumps(str(self.temp)) + '; pamService: "fixture" } }\n')
+        props = dict(account=pwd.getpwuid(os.getuid()).pw_name, pamDirectory=str(self.temp),
+                     pamService="fixture", **props)
+        body = "; ".join(f"{key}: {json.dumps(value)}" for key, value in props.items())
+        return self.write_qml("test-lock.qml", 'import Quickshell\nimport "auth"\n'
+                              f"ShellRoot {{ Locker {{ {body} }} }}\n")
+
+    def test_lock_with_private_pam(self):
+        self.start_niri()
+        qml = self.fixture_locker()
         argv = ["quickshell", "--path", str(qml)]
         with self.process(argv, self.env, "first-lock.log") as locker:
             wait_until(lambda: self.lock_secure(qml))
             self.key("key", "Tab", "space")  # Start the PAM conversation.
             time.sleep(0.35)
             self.type_and_submit("wrong-fixture-token")
-            wait_until(attempt.exists)
+            wait_until(self.attempt.exists)
             # Allow the PAM worker to return its result to QML.
             time.sleep(0.35)
             self.assertTrue(self.lock_secure(qml), "wrong credentials must not unlock")
@@ -119,6 +170,54 @@ class NestedTest(unittest.TestCase):
             self.assertEqual(locker.wait(timeout=5), 0)
         wait_until(lambda: "unlocking session" in (self.temp / "niri.log").read_text())
 
+    def test_boot_lock_keeps_wallpaper_live(self):
+        request = self.runtime / "niri-start-locked"
+        request.touch()
+        self.start_niri('layer-rule {\n    match namespace="^test-wallpaper$"\n'
+                        '    show-under-lock-screen true\n}\n')
+        self.assertFalse(request.exists(), "the start-locked request is one-shot")
+        self.assertEqual((self.runtime / "niri-started-locked").read_text(), str(self.niri.pid))
+
+        wallpaper = self.write_qml("wallpaper.qml", WALLPAPER_QML)
+        desktop = self.write_qml("desktop.qml", DESKTOP_QML)
+        with self.process(["quickshell", "--path", str(wallpaper)], self.env, "wallpaper.log"), \
+             self.process(["quickshell", "--path", str(desktop)], self.env, "desktop.log"):
+            wait_until(lambda: "test-desktop" in subprocess.check_output(
+                [NIRI, "msg", "--json", "windows"], env=self.env, text=True, timeout=2))
+            wait_until(lambda: is_wallpaper(self.pixel()))
+            # Before any lock client exists: the wallpaper animates and the desktop stays hidden.
+            seen = set()
+            for _ in range(10):
+                px = self.pixel()
+                self.assertFalse(is_desktop(px), "desktop visible while starting locked")
+                self.assertTrue(is_wallpaper(px), f"wallpaper not visible under the lock: {px}")
+                seen.add(px)
+                time.sleep(0.12)
+            self.assertGreaterEqual(len(seen), 3, "wallpaper stopped animating under the lock")
+
+            qml = self.fixture_locker(autoStart=True, liveWallpaper=True)
+            with self.process(["quickshell", "--path", str(qml)], self.env, "boot-lock.log") as locker:
+                wait_until(lambda: self.lock_secure(qml))
+                self.assertIn("taking over the startup lock", (self.temp / "niri.log").read_text())
+                time.sleep(0.4)  # The locker starts PAM by itself.
+                px = self.pixel()
+                self.assertTrue(is_wallpaper(px), f"lock surface hides the wallpaper: {px}")
+                self.type_and_submit("fixture-pass")
+                self.assertEqual(locker.wait(timeout=5), 0)
+            wait_until(lambda: is_desktop(self.pixel()))
+
+    def test_boot_lock_hides_wallpapers_without_rule(self):
+        (self.runtime / "niri-start-locked").touch()
+        self.start_niri()
+        wallpaper = self.write_qml("wallpaper.qml", WALLPAPER_QML)
+        with self.process(["quickshell", "--path", str(wallpaper)], self.env, "wallpaper.log"):
+            wait_until(lambda: "test-wallpaper" in subprocess.check_output(
+                [NIRI, "msg", "layers"], env=self.env, text=True, timeout=2))
+            time.sleep(0.6)
+            for _ in range(5):
+                self.assertFalse(is_wallpaper(self.pixel()), "unruled layer shown while locked")
+                time.sleep(0.1)
+
     def test_greeter_protocol(self):
         self.check_greeter_protocol(remembered=False)
 
@@ -126,6 +225,7 @@ class NestedTest(unittest.TestCase):
         self.check_greeter_protocol(remembered=True)
 
     def check_greeter_protocol(self, remembered):
+        self.start_niri()
         env = dict(self.env, GREETD_SOCK=str(self.temp / "greetd.sock"),
                    WEDGEWOOD_LAST_USER="fixture-user" if remembered else "")
         with socket.socket(socket.AF_UNIX) as server:
@@ -168,6 +268,7 @@ class NestedTest(unittest.TestCase):
                     launch = receive()
                     self.assertEqual(launch["type"], "start_session")
                     self.assertEqual(launch["cmd"], ["/usr/local/bin/wedgewood-session"])
+                    self.assertIn("WEDGEWOOD_AUTHENTICATED=1", launch["env"])
                     reply(type="success")
                     self.assertEqual(greeter.wait(timeout=4), 0)
 

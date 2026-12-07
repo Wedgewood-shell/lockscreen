@@ -1,6 +1,6 @@
 # Wedgewood Access
 
-A graphical login and lock screen for the Wedgewood Niri fork (`~/Projects/niri`). The two share a Qt Quick UI, but run separately: greetd authenticates and launches `/usr/bin/niri-session`, and the locker uses PAM to authenticate the session owner before releasing Niri's Wayland session lock. No compositor patch is needed.
+A graphical login and lock screen for the [Wedgewood Niri fork](https://github.com/Wedgewood-shell/desktop) (`~/Projects/niri`). The two share a Qt Quick UI, but run separately: greetd authenticates and launches `/usr/bin/niri-session`, and the locker uses PAM to authenticate the session owner before releasing Niri's Wayland session lock. The basic login and lock paths use the fork's existing Wayland support; the optional flicker-free handoff uses its native scanout patch. An optional single-user [boot lock](#boot-lock-single-user) replaces the greeter with a session that starts already locked, so a live wallpaper keeps rendering from the login screen into the desktop.
 
 ## Preview
 
@@ -12,9 +12,9 @@ Switch between **Login** and **Lock** and use `demo` as the preview password. Ne
 
 ## Install on Arch Linux
 
-Install `quickshell` (tested with 0.3.2), `qt6-wayland`, `qt6-svg`, `greetd`, and `cage`. Install the fork's `niri` and `niri-session` in `/usr/bin`. Keep a working text-console login before changing display managers.
+Install `quickshell` (tested with 0.3.2), `qt6-wayland`, `qt6-svg`, and `greetd`. Install the Wedgewood fork's `niri` and `niri-session` in `/usr/bin`. The greeter and locker target this fork only. Keep a working text-console login before changing display managers.
 
-From a trusted checkout, run `sudo make install`. This installs the QML under `/usr/local/share/wedgewood-access`, the launchers under `/usr/local/bin`, and `/etc/pam.d/wedgewood-access`. It does **not** apply greetd settings, enable any service, or modify Niri. To inspect the install without touching the system: `make install DESTDIR="$(mktemp -d)"`.
+From a trusted checkout, run `sudo make install`. This installs the QML under `/usr/local/share/wedgewood-access`, the launchers under `/usr/local/bin`, and `/etc/pam.d/wedgewood-access` (an existing, machine-specific stack is kept). It does **not** apply greetd settings, enable any service, or modify Niri. To inspect the install without touching the system: `make install DESTDIR="$(mktemp -d)"`.
 
 ### Real lock
 
@@ -27,10 +27,10 @@ This release locks on demand; it does not replace an existing idle, suspend, or 
 ### Real login
 
 1. Inspect [`packaging/greetd/config.toml`](packaging/greetd/config.toml). Confirm the greeter user matches your greetd package (`getent passwd greeter`), and choose the VT. The greeter must not run as root or as your desktop user.
-2. Back up `/etc/greetd/config.toml`, then install the sample there or merge the `default_session` settings. Keep greetd's distribution-provided PAM configuration. The launcher starts Cage to host the greeter; that session exits at handoff so greetd can start Niri.
+2. Back up `/etc/greetd/config.toml`, then install the sample there or merge the `default_session` settings. Keep greetd's distribution-provided PAM stack for the greeter account. If you customize human login with Howdy or other modules, keep a separate stock `/etc/pam.d/greetd-greeter`. The launcher starts a dedicated Niri instance with the bundled [`greeter.kdl`](packaging/niri/greeter.kdl); it exits before greetd starts the user's Niri session with their usual configuration.
 3. From an available text console, switch boot services to `greetd.service` using your distribution's instructions. Don't start it alongside your existing display manager on the same seat. The first login should be tested from a spare machine or VM. To roll back, switch back to the previous service and restore the config backup from a text console.
 
-Enter your Linux username; the greeter then displays the authentication prompts supplied by greetd. There is no desktop chooser: it always starts Niri. The `wedgewood-session` launcher sends startup output to the journal (`journalctl -t wedgewood-niri`) rather than the login VT. Greetd still switches VT modes during handoff, so a brief blank frame may remain.
+Enter your Linux username; the greeter then displays the authentication prompts supplied by greetd. There is no desktop chooser: it always starts Niri. The `wedgewood-session` launcher sends startup output to the journal (`journalctl -t wedgewood-niri`) rather than the login VT. The bundled setup uses the normal display handoff. The optional native scanout bridge is configured separately in the Wedgewood dotfiles.
 
 To remember the last signed-in account, optionally append this to `/etc/pam.d/greetd` **after** the normal session stack:
 
@@ -40,6 +40,30 @@ session optional pam_exec.so quiet type=open_session seteuid /usr/local/bin/wedg
 
 This records only the authenticated username in `/var/lib/wedgewood-access/last-user`. Starting authentication automatically does not bypass PAM; it lets the password prompt or a configured face-authentication module run immediately. Use **Use another account** at the prompt to sign in as someone else.
 
+The greeter adds `WEDGEWOOD_AUTHENTICATED=1` to the PAM environment of sessions it starts. Session hooks that must only run after a real authentication (for example, unlocking a keyring) can check it; greetd's unauthenticated `initial_session` never has it.
+
+### Boot lock (single user)
+
+Instead of a greeter, the first session after boot can be your own Niri session, started **already locked**: the lock screen is the login screen, and a wallpaper can keep animating straight through sign-in. Enable it with the `[initial_session]` block in [`packaging/greetd/config.toml`](packaging/greetd/config.toml) and add this to your Niri config:
+
+```kdl
+spawn-at-startup "/usr/local/bin/wedgewood-lock" "--startup"
+```
+
+`wedgewood-session --locked` refuses to start Niri unless `/usr/bin/niri` supports starting locked (`--supports-start-locked`), the locker and its PAM stack are installed, and no Niri session is already running. Niri then consumes a one-shot `$XDG_RUNTIME_DIR/niri-start-locked` request and acknowledges it in `niri-started-locked` with its PID. `wedgewood-lock --startup` locks only for that Niri instance, starts PAM immediately, and removes the acknowledgement after you unlock. Sessions started from the greeter are not locked.
+
+Trade-offs: greetd logs in one fixed account without authentication, so that account's session processes start before you authenticate, and greetd runs its general PAM service without `pam_authenticate`. Keep credential-dependent hooks out of that stack (or gate them on `WEDGEWOOD_AUTHENTICATED`), and avoid jump controls in its `auth` section: `pam_setcred` fails when a skip runs without authentication. If the locker dies, Niri stays locked; press the lock shortcut, bound with `allow-when-locked=true`, to start a new one. After you log out, greetd shows the normal greeter.
+
+### Live wallpaper under the lock
+
+With the Niri fork's `show-under-lock-screen` [layer rule](https://github.com/Wedgewood-shell/desktop/blob/main/docs/wiki/Configuration:-Layer-Rules.md#show-under-lock-screen), a background-layer wallpaper keeps rendering beneath the lock surface. These environment variables (set in Niri's `environment {}` block) configure the locker:
+
+| Variable | Effect |
+| --- | --- |
+| `WEDGEWOOD_LIVE_WALLPAPER=1` | Draw a translucent lock surface over the wallpaper instead of the bundled image. |
+| `WEDGEWOOD_WALLPAPERCTL` | Executable called with `lock` once the lock is secure, and `unlock` after authenticating (for example, `wallpaperctl`). |
+| `WEDGEWOOD_UNLOCK_COMMAND` | Shell command run after authenticating, such as unlocking a keyring. |
+
 ## Verification
 
 ```sh
@@ -47,4 +71,4 @@ make test
 NIRI_TEST_BIN="$HOME/Projects/niri/target/release/niri" make test-nested
 ```
 
-The nested tests require `python`, `xorg-server-xvfb`, `xorg-xauth`, and `xdotool`. They use a separate Xvfb display and runtime directory, a temporary PAM fixture, and a greetd protocol fixture. They do not touch your real credentials or start a system service. A real boot/VT handoff should still be verified on the target system.
+The nested tests require `python`, `xorg-server-xvfb`, `xorg-xauth`, `xdotool`, and ImageMagick. They use a separate Xvfb display and runtime directory, a temporary PAM fixture, and a greetd protocol fixture. They check that a boot-locked Niri hides windows, keeps an opted-in wallpaper animating beneath a translucent lock screen, and hides wallpapers without the rule. They do not touch your real credentials or start a system service. A real boot/VT handoff should still be verified on the target system.

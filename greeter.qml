@@ -125,8 +125,11 @@ ShellRoot {
             root.feedback = qsTr("Starting Niri…");
             root.feedbackIsError = false;
             deadline.restart();
+            // WEDGEWOOD_AUTHENTICATED reaches PAM's session phase, so session hooks can tell a
+            // greeter login from greetd's unauthenticated initial (boot-lock) session.
             Greetd.launch(["/usr/local/bin/wedgewood-session"], ["XDG_SESSION_TYPE=wayland",
-                          "XDG_CURRENT_DESKTOP=niri", "XDG_SESSION_DESKTOP=niri"], true);
+                          "XDG_CURRENT_DESKTOP=niri", "XDG_SESSION_DESKTOP=niri",
+                          "WEDGEWOOD_AUTHENTICATED=1"], true);
         }
     }
 

@@ -20,6 +20,8 @@ Item {
     property bool actionOnly: false
     property bool acceptingInput: true
     property string alternateAction: ""
+    // Off when a live wallpaper renders beneath this view (the lock surface is translucent).
+    property bool drawBackground: true
 
     signal alternateRequested()
     signal submitted(string response, int sessionIndex)
@@ -44,12 +46,14 @@ Item {
 
     Rectangle {
         anchors.fill: parent
+        visible: root.drawBackground
         color: Theme.base
     }
 
     Image {
         anchors.fill: parent
-        source: root.wallpaper
+        visible: root.drawBackground
+        source: root.drawBackground ? root.wallpaper : ""
         sourceSize.width: Math.ceil(Math.max(width, height * 1.6) * Screen.devicePixelRatio)
         fillMode: Image.PreserveAspectCrop
         asynchronous: true

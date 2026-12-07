@@ -1,0 +1,19 @@
+// Dedicated login compositor configuration. The desktop loads the user's own config.
+output "eDP-1" {
+    focus-at-startup
+}
+
+window-rule {
+    match app-id=r#"^org\.wedgewood\.Access\.Greeter$"#
+    open-fullscreen true
+}
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+xwayland-satellite {
+    off
+}
+
+binds {}

@@ -18,6 +18,19 @@ Scope {
     property bool secretPrompt: true
     property string feedback: ""
     property bool feedbackIsError: false
+    // Boot lock: start PAM right away so face authentication can run without a key press.
+    property bool autoStart: false
+    // A wallpaper keeps rendering beneath the lock surface (Niri show-under-lock-screen).
+    property bool liveWallpaper: false
+    // Optional controller accepting "lock" and "unlock" (e.g. wallpaperctl).
+    property string wallpaperCommand: ""
+    // Optional shell command run after a successful unlock.
+    property string unlockCommand: ""
+
+    function wallpaper(mode: string): void {
+        if (wallpaperCommand !== "")
+            Quickshell.execDetached([wallpaperCommand, mode]);
+    }
 
     function submit(response: string): void {
         if (!sessionLock.secure || authenticated)
@@ -74,12 +87,15 @@ Scope {
             root.waitingForResponse = false;
             if (result === PamResult.Success && sessionLock.secure) {
                 root.authenticated = true;
+                root.wallpaper("unlock");
+                if (root.unlockCommand !== "")
+                    Quickshell.execDetached(["/bin/sh", "-c", root.unlockCommand]);
                 sessionLock.locked = false;
                 Qt.callLater(Qt.quit);
             } else {
                 root.feedbackIsError = true;
                 root.feedback = result === PamResult.Error ? qsTr("PAM is unavailable. Verify the locker’s PAM configuration.")
-                                                           : qsTr("Authentication failed. Try again.");
+                                                           : qsTr("Authentication failed. Select Try again.");
             }
         }
     }
@@ -105,16 +121,26 @@ Scope {
         id: sessionLock
         locked: root.account.length > 0
 
+        onSecureChanged: {
+            if (!secure)
+                return;
+            root.wallpaper("lock");
+            if (root.autoStart)
+                root.submit("");
+        }
+
         WlSessionLockSurface {
-            color: Theme.base
+            color: root.liveWallpaper ? "transparent" : Theme.base
 
             AccessView {
                 anchors.fill: parent
+                drawBackground: !root.liveWallpaper
                 timestamp: clock.date
                 accountName: root.account
                 lockMode: true
                 promptText: root.prompt
-                actionText: pam.active && !root.waitingForResponse ? qsTr("Authenticating…") : qsTr("Unlock")
+                actionText: pam.active && !root.waitingForResponse ? qsTr("Authenticating…")
+                            : root.feedbackIsError ? qsTr("Try again") : qsTr("Unlock")
                 actionOnly: !root.waitingForResponse
                 acceptingInput: sessionLock.secure && !root.authenticated && (!pam.active || root.waitingForResponse)
                 secretPrompt: root.secretPrompt

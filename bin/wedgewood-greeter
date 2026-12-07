@@ -6,6 +6,13 @@ if [ -z "${GREETD_SOCK:-}" ] || [ "$(/usr/bin/id -u)" -eq 0 ]; then
     exit 1
 fi
 
-export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
-ulimit -c 0
-exec /usr/bin/cage -s -- /usr/local/bin/wedgewood-greeter-ui
+if [ "${1:-}" = --run-ui ]; then
+    [ -n "${NIRI_SOCKET:-}" ] || exit 1
+    /usr/local/bin/wedgewood-greeter-ui
+    # greetd starts the desktop only once the greeter compositor exits.
+    exec /usr/bin/niri msg action quit --skip-confirmation
+fi
+
+exec /usr/bin/systemd-cat --identifier=wedgewood-greeter /usr/bin/niri \
+    -c /usr/local/share/wedgewood-access/greeter.kdl \
+    -- /usr/local/bin/wedgewood-greeter --run-ui
