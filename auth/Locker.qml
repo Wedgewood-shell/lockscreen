@@ -24,6 +24,8 @@ Scope {
     property bool liveWallpaper: false
     // Optional controller accepting "lock" and "unlock" (e.g. wallpaperctl).
     property string wallpaperCommand: ""
+    // Why the compositor started the lock (Niri's `NIRI_LOCK_REASON`), e.g. "lid-sleep".
+    property string lockReason: ""
     // Optional shell command run after a successful unlock.
     property string unlockCommand: ""
     // Boot lock acknowledgement to remove once unlocked (after unlockCommand finishes),
@@ -136,9 +138,10 @@ Scope {
 
     // Switch the wallpaper as the lock starts, together with the compositor's lock transition,
     // not after it is confirmed (which waits for the transition to finish).
+    // With the lid closed before sleep, nobody sees it: switch at once.
     Component.onCompleted: {
         if (account.length > 0)
-            wallpaper("lock");
+            wallpaper(lockReason === "lid-sleep" ? "lock-now" : "lock");
     }
 
     WlSessionLock {

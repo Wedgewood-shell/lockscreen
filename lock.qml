@@ -12,6 +12,7 @@ ShellRoot {
         autoStart: Quickshell.env("WEDGEWOOD_LOCK_AUTOSTART") === "1"
         liveWallpaper: Quickshell.env("WEDGEWOOD_LIVE_WALLPAPER") === "1"
         wallpaperCommand: Quickshell.env("WEDGEWOOD_WALLPAPERCTL") ?? ""
+        lockReason: Quickshell.env("NIRI_LOCK_REASON") ?? ""
         unlockCommand: Quickshell.env("WEDGEWOOD_UNLOCK_COMMAND") ?? ""
         bootLockAck: Quickshell.env("WEDGEWOOD_BOOT_ACK") ?? ""
     }

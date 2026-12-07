@@ -11,6 +11,7 @@ import pwd
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -55,6 +56,25 @@ def wait_until(predicate, seconds=7):
 
 def is_wallpaper(px):
     return px[1] < 70 and max(px[0], px[2]) > 110
+
+
+def is_black(px):
+    return max(px) < 12
+
+
+def is_lock_base(px):
+    # The corner of the opaque lock screen (without a live wallpaper): its background gradient.
+    return all(abs(a - b) <= 8 for a, b in zip(px, (17, 23, 44)))
+
+
+def is_blend(px):
+    # Between the green desktop and the blue-magenta wallpaper (whose bluest hue has some green).
+    return 70 <= px[1] <= 190 and max(px[0], px[2]) < px[1] + 100
+
+
+# Niri's live wallpaper rules, and (fork) locking before sleep with a test lock client.
+LOCK_RULES = ('layer-rule {\n    match layer="background"\n    place-within-backdrop true\n}\n'
+              'layer-rule {\n    match namespace="^test-wallpaper$"\n    show-under-lock-screen true\n}\n')
 
 
 def is_desktop(px):
@@ -126,7 +146,60 @@ class NestedTest(unittest.TestCase):
         path.write_text(text)
         return path
 
-    def fixture_locker(self, **props):
+    def start_fake_logind(self):
+        """A fake logind on a private system bus, for Niri's lock before sleep."""
+        bus = self.temp / "system-bus"
+        self.bus = f"unix:path={bus}"
+        self.events = self.temp / "logind-events"
+        self.events.touch()
+        self.enterContext(self.process(["dbus-daemon", "--session", "--nofork", "--nopidfile",
+                                        f"--address={self.bus}"], self.env, "dbus.log"))
+        wait_until(bus.exists)
+        self.env["DBUS_SYSTEM_BUS_ADDRESS"] = self.bus
+        self.enterContext(self.process([sys.executable, str(ROOT / "tests/fake_logind.py"), str(self.events)],
+                                       self.env, "logind.log"))
+        wait_until(lambda: "ready" in (self.temp / "logind.log").read_text())
+
+    def logind(self, method, *args):
+        subprocess.run(["dbus-send", f"--bus={self.bus}", "--print-reply", "--dest=org.freedesktop.login1",
+                        "/org/freedesktop/login1", f"test.FakeLogind.{method}", *args],
+                       check=True, capture_output=True, timeout=5)
+
+    def logind_events(self, name):
+        return [float(line.split()[0]) for line in self.events.read_text().splitlines()
+                if line.split()[1] == name]
+
+    def wallpaper_recorder(self):
+        """A stand-in for wallpaperctl; returns it and a lookup of when a mode was requested."""
+        modes = self.temp / "wallpaper-modes"
+        ctl = self.temp / "wallpaperctl"
+        ctl.write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$(date +%s.%N)\" >> '{modes}'\n")
+        ctl.chmod(0o700)
+
+        def mode_time(mode):
+            for line in modes.read_text().splitlines() if modes.exists() else []:
+                name, at = line.split()
+                if name == mode:
+                    return float(at)
+            return None
+        return ctl, mode_time
+
+    def sleep_lock_client(self, qml):
+        """The `lock-before-sleep` command: records Niri's reason, then runs the fixture locker."""
+        self.reasons = self.temp / "lock-reasons"
+        script = self.temp / "sleep-locker"
+        script.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$NIRI_LOCK_REASON\" >> '{self.reasons}'\n"
+                          f"exec quickshell --path '{qml}' > '{self.temp / 'sleep-lock.log'}' 2>&1\n")
+        script.chmod(0o700)
+        return f'lock-before-sleep "{script}"\n'
+
+    def unlock_with_fixture(self, qml):
+        self.key("key", "Tab", "space")
+        time.sleep(0.35)
+        self.type_and_submit("fixture-pass")
+        wait_until(lambda: not self.lock_secure(qml))
+
+    def fixture_locker(self, raw=None, **props):
         """A locker on a temporary PAM service that never reads host credentials."""
         module = self.temp / "check-token"
         self.attempt = self.temp / "pam-attempted"
@@ -141,7 +214,8 @@ class NestedTest(unittest.TestCase):
         # Test-only configuration supplies a temporary PAM directory. Production never does.
         props = dict(account=pwd.getpwuid(os.getuid()).pw_name, pamDirectory=str(self.temp),
                      pamService="fixture", **props)
-        body = "; ".join(f"{key}: {json.dumps(value)}" for key, value in props.items())
+        body = "; ".join([f"{key}: {json.dumps(value)}" for key, value in props.items()]
+                         + [f"{key}: {value}" for key, value in (raw or {}).items()])
         return self.write_qml("test-lock.qml", 'import Quickshell\nimport "auth"\n'
                               f"ShellRoot {{ Locker {{ {body} }} }}\n")
 
@@ -237,22 +311,8 @@ class NestedTest(unittest.TestCase):
             # Let the window-open animation (also slowed down) finish.
             time.sleep(2.5)
 
-            def is_blend(px):
-                # Between the green desktop and the blue-magenta wallpaper.
-                return 70 <= px[1] <= 190
-
             # Records when the wallpaper is switched, as wallpaperctl would be.
-            modes = self.temp / "wallpaper-modes"
-            ctl = self.temp / "wallpaperctl"
-            ctl.write_text(f"#!/bin/sh\nprintf '%s %s\\n' \"$1\" \"$(date +%s.%N)\" >> '{modes}'\n")
-            ctl.chmod(0o700)
-
-            def mode_time(mode):
-                for line in modes.read_text().splitlines() if modes.exists() else []:
-                    name, at = line.split()
-                    if name == mode:
-                        return float(at)
-                return None
+            ctl, mode_time = self.wallpaper_recorder()
 
             qml = self.fixture_locker(liveWallpaper=True, wallpaperCommand=str(ctl))
             with self.process(["quickshell", "--path", str(qml)], self.env, "lock.log") as locker:
@@ -295,6 +355,90 @@ class NestedTest(unittest.TestCase):
                     break
                 blends += is_blend(px)
             self.assertGreater(blends, 0, "no fade back to the desktop")
+            wait_until(lambda: is_desktop(self.pixel()))
+
+    def test_sleep_with_lid_closed_locks_at_once(self):
+        self.start_fake_logind()
+        ctl, mode_time = self.wallpaper_recorder()
+        qml = self.fixture_locker(liveWallpaper=True, wallpaperCommand=str(ctl),
+                                  raw={"lockReason": 'Quickshell.env("NIRI_LOCK_REASON") ?? ""'})
+        self.start_niri(LOCK_RULES + self.sleep_lock_client(qml))
+        wallpaper = self.write_qml("wallpaper.qml", WALLPAPER_QML)
+        desktop = self.write_qml("desktop.qml", DESKTOP_QML)
+        with self.process(["quickshell", "--path", str(wallpaper)], self.env, "wallpaper.log"), \
+             self.process(["quickshell", "--path", str(desktop)], self.env, "desktop.log"):
+            wait_until(lambda: is_desktop(self.pixel()))
+            wait_until(lambda: self.logind_events("inhibit"))
+            time.sleep(1)
+
+            self.logind("SetLid", "boolean:true")
+            time.sleep(0.2)
+            self.logind("Sleep")
+            slept_at = time.time()
+            samples = []
+            while not self.logind_events("released") and time.time() < slept_at + 6:
+                samples.append((time.time() - slept_at, self.pixel()))
+            released = self.logind_events("released")
+            self.assertTrue(released, "sleep was held up")
+            # Locked at once: no fade, and the desktop gone from the first frames.
+            self.assertFalse([s for s in samples if is_blend(s[1])], "the lock animated with the lid closed")
+            self.assertFalse([s for s in samples if s[0] > 0.15 and is_desktop(s[1])], samples)
+            self.assertTrue(is_wallpaper(self.pixel()))
+            # The lock screen took over before sleeping, switching the wallpaper without animating.
+            self.assertTrue(self.lock_secure(qml))
+            self.assertEqual(self.reasons.read_text().split(), ["lid-sleep"])
+            self.assertIsNotNone(mode_time("lock-now"))
+            self.assertIsNone(mode_time("lock"))
+
+            self.logind("Wake")
+            self.logind("SetLid", "boolean:false")
+            # A new inhibitor for the next sleep.
+            wait_until(lambda: len(self.logind_events("inhibit")) == 2)
+            self.assertTrue(is_wallpaper(self.pixel()), "desktop visible on waking")
+            self.unlock_with_fixture(qml)
+            wait_until(lambda: is_desktop(self.pixel()))
+
+    def test_sleep_fades_to_black_without_lock_screen(self):
+        self.start_fake_logind()
+        ctl, mode_time = self.wallpaper_recorder()
+        # An opaque lock screen, so that showing it would be visible in the corner.
+        qml = self.fixture_locker(wallpaperCommand=str(ctl),
+                                  raw={"lockReason": 'Quickshell.env("NIRI_LOCK_REASON") ?? ""'})
+        self.start_niri(LOCK_RULES + self.sleep_lock_client(qml))
+        wallpaper = self.write_qml("wallpaper.qml", WALLPAPER_QML)
+        desktop = self.write_qml("desktop.qml", DESKTOP_QML)
+        with self.process(["quickshell", "--path", str(wallpaper)], self.env, "wallpaper.log"), \
+             self.process(["quickshell", "--path", str(desktop)], self.env, "desktop.log"):
+            wait_until(lambda: is_desktop(self.pixel()))
+            wait_until(lambda: self.logind_events("inhibit"))
+            time.sleep(1)
+
+            self.logind("Sleep")
+            slept_at = time.time()
+            samples = []
+            while not self.logind_events("released") and time.time() < slept_at + 6:
+                samples.append(self.pixel())
+            self.assertTrue(self.logind_events("released"), "sleep was held up")
+            # The desktop zooms and fades over the wallpaper while the screen fades to black,
+            # without the lock screen, and sleep waits for black.
+            self.assertTrue([px for px in samples if is_blend(px)], "no lock transition before sleep")
+            self.assertFalse([px for px in samples if is_lock_base(px)], "the lock screen showed before sleep")
+            self.assertTrue(is_black(self.pixel()), f"slept before the fade to black: {self.pixel()}")
+            self.assertTrue(self.lock_secure(qml))
+            self.assertEqual(self.reasons.read_text().split(), ["sleep"])
+            lock_at = mode_time("lock")
+            self.assertIsNotNone(lock_at)
+            self.assertLess(lock_at, self.logind_events("released")[0], "wallpaper switched after the fade")
+
+            # Waking shows the lock screen straight away.
+            self.logind("Wake")
+            try:
+                wait_until(lambda: is_lock_base(self.pixel()), seconds=2)
+            except AssertionError:
+                log = [line for line in (self.temp / "niri.log").read_text().splitlines()
+                       if any(w in line for w in ("sleep", "lock", "woke", "inhibit"))]
+                raise AssertionError(f"no lock screen on waking: {self.pixel()}\n" + "\n".join(log))
+            self.unlock_with_fixture(qml)
             wait_until(lambda: is_desktop(self.pixel()))
 
     def test_boot_lock_hides_wallpapers_without_rule(self):
