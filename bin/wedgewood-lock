@@ -10,14 +10,24 @@ if [ ! -r /etc/pam.d/wedgewood-access ]; then
     exit 1
 fi
 
+boot_locked() {
+    "$(dirname -- "$0")/wedgewood-boot-locked"
+}
+
 if [ "${1:-}" = --startup ]; then
-    startup=1
     # Take over Niri's boot lock only if this compositor instance acknowledged it.
-    "$(dirname -- "$0")/wedgewood-boot-locked" || exit 0
+    boot_locked || exit 0
     export WEDGEWOOD_LOCK_AUTOSTART=1
 elif [ "$#" -gt 0 ]; then
     printf '%s\n' 'usage: wedgewood-lock [--startup]' >&2
     exit 2
+fi
+
+# Whichever lock screen releases the boot lock (including one restarted with the lock
+# shortcut) removes the acknowledgement after its unlock command. Session helpers, such as
+# autostart and the wallpaper, wait for that.
+if boot_locked; then
+    export WEDGEWOOD_BOOT_ACK="$XDG_RUNTIME_DIR/niri-started-locked"
 fi
 
 # Use the real Unix account, not a login-name environment variable.
@@ -25,9 +35,4 @@ WEDGEWOOD_LOCK_ACCOUNT=$(/usr/bin/id -un)
 export WEDGEWOOD_LOCK_ACCOUNT
 export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
 ulimit -c 0
-if [ -z "${startup:-}" ]; then
-    exec /usr/bin/quickshell --no-duplicate --path /usr/local/share/wedgewood-access/lock.qml
-fi
-/usr/bin/quickshell --no-duplicate --path /usr/local/share/wedgewood-access/lock.qml || exit
-# The boot lock was released; tell session helpers (e.g. a wallpaper waiting for it).
-rm -f -- "$XDG_RUNTIME_DIR/niri-started-locked"
+exec /usr/bin/quickshell --no-duplicate --path /usr/local/share/wedgewood-access/lock.qml

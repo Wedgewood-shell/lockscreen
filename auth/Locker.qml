@@ -26,6 +26,9 @@ Scope {
     property string wallpaperCommand: ""
     // Optional shell command run after a successful unlock.
     property string unlockCommand: ""
+    // Boot lock acknowledgement to remove once unlocked (after unlockCommand finishes),
+    // releasing session helpers that wait for the boot lock.
+    property string bootLockAck: ""
 
     function wallpaper(mode: string): void {
         if (wallpaperCommand !== "")
@@ -88,7 +91,10 @@ Scope {
             if (result === PamResult.Success && sessionLock.secure) {
                 root.authenticated = true;
                 root.wallpaper("unlock");
-                if (root.unlockCommand !== "")
+                if (root.bootLockAck !== "")
+                    Quickshell.execDetached(["/bin/sh", "-c", (root.unlockCommand || ":") + "\nrm -f -- \"$1\"",
+                                             "sh", root.bootLockAck]);
+                else if (root.unlockCommand !== "")
                     Quickshell.execDetached(["/bin/sh", "-c", root.unlockCommand]);
                 sessionLock.locked = false;
                 Qt.callLater(Qt.quit);

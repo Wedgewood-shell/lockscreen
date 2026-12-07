@@ -200,16 +200,23 @@ class NestedTest(unittest.TestCase):
                 time.sleep(0.12)
             self.assertGreaterEqual(len(seen), 3, "wallpaper stopped animating under the lock")
 
-            qml = self.fixture_locker(autoStart=True, liveWallpaper=True)
+            ack = self.runtime / "niri-started-locked"
+            unlocked = self.temp / "unlock-command-done"
+            qml = self.fixture_locker(autoStart=True, liveWallpaper=True, bootLockAck=str(ack),
+                                      unlockCommand=f"sleep 0.4; touch '{unlocked}'")
             with self.process(["quickshell", "--path", str(qml)], self.env, "boot-lock.log") as locker:
                 wait_until(lambda: self.lock_secure(qml))
                 self.assertIn("taking over the startup lock", (self.temp / "niri.log").read_text())
                 time.sleep(0.4)  # The locker starts PAM by itself.
                 px = self.pixel()
                 self.assertTrue(is_wallpaper(px), f"lock surface hides the wallpaper: {px}")
+                self.assertTrue(ack.exists(), "boot lock released before authenticating")
                 self.type_and_submit("fixture-pass")
                 self.assertEqual(locker.wait(timeout=5), 0)
             wait_until(lambda: is_desktop(self.pixel()))
+            # Helpers waiting on the boot lock are released only after the unlock command.
+            wait_until(lambda: not ack.exists())
+            self.assertTrue(unlocked.exists(), "boot lock released before the unlock command finished")
 
     def test_boot_lock_hides_wallpapers_without_rule(self):
         (self.runtime / "niri-start-locked").touch()

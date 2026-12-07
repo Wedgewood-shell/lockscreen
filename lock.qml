@@ -13,5 +13,6 @@ ShellRoot {
         liveWallpaper: Quickshell.env("WEDGEWOOD_LIVE_WALLPAPER") === "1"
         wallpaperCommand: Quickshell.env("WEDGEWOOD_WALLPAPERCTL") ?? ""
         unlockCommand: Quickshell.env("WEDGEWOOD_UNLOCK_COMMAND") ?? ""
+        bootLockAck: Quickshell.env("WEDGEWOOD_BOOT_ACK") ?? ""
     }
 }
