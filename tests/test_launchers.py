@@ -32,6 +32,25 @@ class BootLockedTest(unittest.TestCase):
         self.assertEqual(self.check(b""), 1)
         self.assertEqual(self.check(b"835", socket_pid="x"), 1)
 
+    def pending(self, request=False, ack=None):
+        with tempfile.TemporaryDirectory() as runtime:
+            if request:
+                pathlib.Path(runtime, "niri-start-locked").touch()
+            if ack is not None:
+                pathlib.Path(runtime, "niri-started-locked").write_bytes(ack)
+            env = {"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": runtime}  # No NIRI_SOCKET yet.
+            return subprocess.run([BIN / "wedgewood-boot-locked", "--pending"], env=env).returncode
+
+    def test_pending_while_requested_before_niri_starts(self):
+        self.assertEqual(self.pending(request=True), 0)
+
+    def test_not_pending_without_request_or_live_niri(self):
+        self.assertEqual(self.pending(), 1)
+        # A stale acknowledgement: the PID is not a running niri.
+        self.assertEqual(self.pending(ack=str(os.getpid()).encode()), 1)
+        self.assertEqual(self.pending(ack=b"999999999"), 1)
+        self.assertEqual(self.pending(ack=b"bogus"), 1)
+
     def test_lock_startup_only_for_boot_locked_niri(self):
         with tempfile.TemporaryDirectory() as runtime:
             env = {"PATH": "/usr/bin:/bin", "XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": "w",

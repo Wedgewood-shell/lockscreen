@@ -20,9 +20,15 @@ if [ "${1:-}" = --locked ]; then
     rm -f -- "$XDG_RUNTIME_DIR/niri-started-locked"
     : > "$request" || fail 'cannot write the start-locked request'
     [ -f "$request" ] || fail 'cannot write the start-locked request'
+    # Re-arm a session-start gate that may have run before the request existed.
+    /usr/bin/systemctl --user stop wedgewood-wait-unlock.service >/dev/null 2>&1 || :
 elif [ "$#" -gt 0 ]; then
     printf '%s\n' 'usage: wedgewood-session [--locked]' >&2
     exit 2
+else
+    # An authenticated (greeter) session: never inherit a stale boot-lock request or state.
+    rm -f -- "${XDG_RUNTIME_DIR:-/nonexistent}/niri-start-locked" \
+        "${XDG_RUNTIME_DIR:-/nonexistent}/niri-started-locked"
 fi
 
 # Keep the login shell and session startup messages off the login VT.

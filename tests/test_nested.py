@@ -182,6 +182,10 @@ class NestedTest(unittest.TestCase):
         self.assertEqual(subprocess.run(boot_locked, env=self.env).returncode, 0)
         other = dict(self.env, NIRI_SOCKET=self.env["NIRI_SOCKET"].replace(f".{self.niri.pid}.", ".1."))
         self.assertEqual(subprocess.run(boot_locked, env=other).returncode, 1)
+        # Helpers started without NIRI_SOCKET see the boot lock as pending while niri holds it.
+        pending = boot_locked + ["--pending"]
+        no_socket = {k: v for k, v in self.env.items() if k != "NIRI_SOCKET"}
+        self.assertEqual(subprocess.run(pending, env=no_socket).returncode, 0)
 
         wallpaper = self.write_qml("wallpaper.qml", WALLPAPER_QML)
         desktop = self.write_qml("desktop.qml", DESKTOP_QML)
@@ -217,6 +221,7 @@ class NestedTest(unittest.TestCase):
             # Helpers waiting on the boot lock are released only after the unlock command.
             wait_until(lambda: not ack.exists())
             self.assertTrue(unlocked.exists(), "boot lock released before the unlock command finished")
+            self.assertEqual(subprocess.run(pending, env=no_socket).returncode, 1)
 
     def test_boot_lock_hides_wallpapers_without_rule(self):
         (self.runtime / "niri-start-locked").touch()
