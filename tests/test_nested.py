@@ -177,6 +177,11 @@ class NestedTest(unittest.TestCase):
                         '    show-under-lock-screen true\n}\n')
         self.assertFalse(request.exists(), "the start-locked request is one-shot")
         self.assertEqual((self.runtime / "niri-started-locked").read_text(), str(self.niri.pid))
+        # The launcher helper must accept the acknowledgement exactly as niri writes it.
+        boot_locked = [str(ROOT / "bin/wedgewood-boot-locked")]
+        self.assertEqual(subprocess.run(boot_locked, env=self.env).returncode, 0)
+        other = dict(self.env, NIRI_SOCKET=self.env["NIRI_SOCKET"].replace(f".{self.niri.pid}.", ".1."))
+        self.assertEqual(subprocess.run(boot_locked, env=other).returncode, 1)
 
         wallpaper = self.write_qml("wallpaper.qml", WALLPAPER_QML)
         desktop = self.write_qml("desktop.qml", DESKTOP_QML)

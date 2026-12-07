@@ -1,0 +1,18 @@
+#!/bin/sh
+# Exit 0 if the Niri instance named by NIRI_SOCKET started locked at boot and has not been
+# unlocked since. Niri records its PID in $XDG_RUNTIME_DIR/niri-started-locked, and the
+# PID is the last field of NIRI_SOCKET (niri.wayland-N.PID.sock), so a stale file from
+# another Niri instance never matches.
+set -u
+[ -n "${NIRI_SOCKET:-}" ] && [ -n "${XDG_RUNTIME_DIR:-}" ] || exit 1
+pid=${NIRI_SOCKET%.sock}
+pid=${pid##*.}
+case $pid in
+    '' | *[!0-9]*) exit 1 ;;
+esac
+ack=$XDG_RUNTIME_DIR/niri-started-locked
+[ -f "$ack" ] && [ -r "$ack" ] || exit 1
+started=
+# Niri writes the PID without a trailing newline, so read reports EOF but keeps the value.
+IFS= read -r started < "$ack" || :
+[ "$started" = "$pid" ]

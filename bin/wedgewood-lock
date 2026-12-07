@@ -12,15 +12,8 @@ fi
 
 if [ "${1:-}" = --startup ]; then
     startup=1
-    # Take over Niri's boot lock only if this compositor instance acknowledged it:
-    # its PID is the last field of NIRI_SOCKET (niri.wayland-N.PID.sock).
-    pid=${NIRI_SOCKET%.sock}
-    pid=${pid##*.}
-    started=
-    if [ -r "${XDG_RUNTIME_DIR:-/nonexistent}/niri-started-locked" ]; then
-        IFS= read -r started < "$XDG_RUNTIME_DIR/niri-started-locked" || started=
-    fi
-    [ -n "$started" ] && [ "$started" = "$pid" ] || exit 0
+    # Take over Niri's boot lock only if this compositor instance acknowledged it.
+    "$(dirname -- "$0")/wedgewood-boot-locked" || exit 0
     export WEDGEWOOD_LOCK_AUTOSTART=1
 elif [ "$#" -gt 0 ]; then
     printf '%s\n' 'usage: wedgewood-lock [--startup]' >&2
