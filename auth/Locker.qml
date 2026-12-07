@@ -96,13 +96,23 @@ Scope {
                                              "sh", root.bootLockAck]);
                 else if (root.unlockCommand !== "")
                     Quickshell.execDetached(["/bin/sh", "-c", root.unlockCommand]);
-                sessionLock.locked = false;
-                Qt.callLater(Qt.quit);
+                // Fade the lock screen out while still locked, then release the lock; the
+                // compositor then zooms the desktop back in.
+                releaseLock.start();
             } else {
                 root.feedbackIsError = true;
                 root.feedback = result === PamResult.Error ? qsTr("PAM is unavailable. Verify the locker’s PAM configuration.")
                                                            : qsTr("Authentication failed. Select Try again.");
             }
+        }
+    }
+
+    Timer {
+        id: releaseLock
+        interval: 200
+        onTriggered: {
+            sessionLock.locked = false;
+            Qt.callLater(Qt.quit);
         }
     }
 
@@ -140,6 +150,10 @@ Scope {
 
             AccessView {
                 anchors.fill: parent
+                opacity: root.authenticated ? 0 : 1
+                Behavior on opacity {
+                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                }
                 drawBackground: !root.liveWallpaper
                 timestamp: clock.date
                 accountName: root.account

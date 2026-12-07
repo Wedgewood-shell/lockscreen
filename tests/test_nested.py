@@ -223,6 +223,55 @@ class NestedTest(unittest.TestCase):
             self.assertTrue(unlocked.exists(), "boot lock released before the unlock command finished")
             self.assertEqual(subprocess.run(pending, env=no_socket).returncode, 1)
 
+    def test_lock_transition_fades_live_desktop(self):
+        # Slow animations down so screenshots can catch the transition between its ends.
+        self.start_niri('animations {\n    slowdown 6.0\n}\n'
+                        'layer-rule {\n    match layer="background"\n    place-within-backdrop true\n}\n'
+                        'layer-rule {\n    match namespace="^test-wallpaper$"\n'
+                        '    show-under-lock-screen true\n}\n')
+        wallpaper = self.write_qml("wallpaper.qml", WALLPAPER_QML)
+        desktop = self.write_qml("desktop.qml", DESKTOP_QML)
+        with self.process(["quickshell", "--path", str(wallpaper)], self.env, "wallpaper.log"), \
+             self.process(["quickshell", "--path", str(desktop)], self.env, "desktop.log"):
+            wait_until(lambda: is_desktop(self.pixel()))
+            # Let the window-open animation (also slowed down) finish.
+            time.sleep(2.5)
+
+            def is_blend(px):
+                # Between the green desktop and the blue-magenta wallpaper.
+                return 70 <= px[1] <= 190
+
+            qml = self.fixture_locker(liveWallpaper=True)
+            with self.process(["quickshell", "--path", str(qml)], self.env, "lock.log") as locker:
+                # The desktop fades out over the wallpaper, and the lock is not confirmed until
+                # the transition has finished.
+                blends, secure_while_blending = 0, False
+                end = time.monotonic() + 6
+                while time.monotonic() < end and not self.lock_secure(qml):
+                    px = self.pixel()
+                    if is_blend(px):
+                        blends += 1
+                        secure_while_blending |= self.lock_secure(qml)
+                self.assertGreater(blends, 0, "no fade between the desktop and the wallpaper")
+                self.assertFalse(secure_while_blending, "lock confirmed while the desktop was visible")
+                wait_until(lambda: self.lock_secure(qml))
+                self.assertTrue(is_wallpaper(self.pixel()), "desktop visible after the lock")
+
+                self.key("key", "Tab", "space")
+                time.sleep(0.35)
+                self.type_and_submit("fixture-pass")
+                self.assertEqual(locker.wait(timeout=5), 0)
+            # The desktop fades back in.
+            blends = 0
+            end = time.monotonic() + 6
+            while time.monotonic() < end:
+                px = self.pixel()
+                if is_desktop(px):
+                    break
+                blends += is_blend(px)
+            self.assertGreater(blends, 0, "no fade back to the desktop")
+            wait_until(lambda: is_desktop(self.pixel()))
+
     def test_boot_lock_hides_wallpapers_without_rule(self):
         (self.runtime / "niri-start-locked").touch()
         self.start_niri()
