@@ -24,6 +24,20 @@ From a trusted checkout, run `sudo make install`. This installs the QML under `/
 
 This release locks on demand; it does not replace an existing idle, suspend, or `loginctl` lock handler. If the locker dies after Niri confirms the lock, Niri stays locked. From a separate TTY logged in as the same user, relaunch the locker with the **original** session's `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`, and `NIRI_SOCKET`. The fork supports replacing a dead locker. Keep your existing locker configured until you've verified the new one.
 
+### Lock with the Wedgewood shell
+
+The session lock and its PAM conversation live in [`auth/LockSession.qml`](auth/LockSession.qml), which has no UI; the standalone locker ([`auth/Locker.qml`](auth/Locker.qml)) puts `AccessView` on it. The Wedgewood shell (`~/Projects/dotfiles/quickshell`, `lock/ShellLock.qml`) imports the installed copy and holds the lock itself, so that its dynamic island morphs into the unlock dialog and back.
+
+`wedgewood-lock` asks the shell first, through Quickshell IPC (`quickshell ipc call wedgewoodLock lock REASON BOOT_ACK`, answered with `TOKEN STATE`). If the shell doesn't answer, it runs the standalone locker. While the shell holds the lock, `wedgewood-lock` stays running as a watchdog and checks the shell every second:
+
+- **The shell restarts while locked** (for example, `quickshell kill`): Niri stays locked, and `wedgewood-lock` hands the lock to the new instance, which recognises itself by a new token.
+- **No shell answers for 4 seconds:** the standalone locker takes the lock over.
+- **The shell has unlocked:** the watchdog exits.
+
+At startup (`--startup`), it waits up to 5 seconds for the shell. Set `WEDGEWOOD_SHELL_LOCK=0` to always use the standalone locker, or `WEDGEWOOD_SHELL_PATH` to reach a shell started with `--path`.
+
+The standalone locker fades itself in and out, so it also works with Niri's `skip-lock-surface-fade` (which the shell uses).
+
 ### Real login
 
 1. Inspect [`packaging/greetd/config.toml`](packaging/greetd/config.toml). Confirm the greeter user matches your greetd package (`getent passwd greeter`), and choose the VT. The greeter must not run as root or as your desktop user.

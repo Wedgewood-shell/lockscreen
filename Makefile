@@ -7,7 +7,7 @@ STATE_DIR = $(DESTDIR)/var/lib/wedgewood-access
 .PHONY: test test-nested install
 
 test:
-	$(QT_BIN)/qmllint -- shell.qml greeter.qml lock.qml auth/Locker.qml ui/AccessView.qml ui/Preview.qml tests/tst_preview.qml
+	$(QT_BIN)/qmllint -- shell.qml greeter.qml lock.qml auth/Locker.qml auth/LockSession.qml ui/AccessView.qml ui/Preview.qml tests/tst_preview.qml
 	QT_QPA_PLATFORM=offscreen $(QT_BIN)/qmltestrunner -input tests
 	for script in bin/wedgewood-*; do sh -n "$$script" || exit; done
 	python3 tests/test_launchers.py

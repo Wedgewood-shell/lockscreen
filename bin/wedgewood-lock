@@ -14,10 +14,12 @@ boot_locked() {
     "$(dirname -- "$0")/wedgewood-boot-locked"
 }
 
+reason=${NIRI_LOCK_REASON:-}
 if [ "${1:-}" = --startup ]; then
     # Take over Niri's boot lock only if this compositor instance acknowledged it.
     boot_locked || exit 0
     export WEDGEWOOD_LOCK_AUTOSTART=1
+    reason=boot
 elif [ "$#" -gt 0 ]; then
     printf '%s\n' 'usage: wedgewood-lock [--startup]' >&2
     exit 2
@@ -26,13 +28,75 @@ fi
 # Whichever lock screen releases the boot lock (including one restarted with the lock
 # shortcut) removes the acknowledgement after its unlock command. Session helpers, such as
 # autostart and the wallpaper, wait for that.
+ack=
 if boot_locked; then
-    export WEDGEWOOD_BOOT_ACK="$XDG_RUNTIME_DIR/niri-started-locked"
+    ack="$XDG_RUNTIME_DIR/niri-started-locked"
 fi
 
-# Use the real Unix account, not a login-name environment variable.
-WEDGEWOOD_LOCK_ACCOUNT=$(/usr/bin/id -un)
-export WEDGEWOOD_LOCK_ACCOUNT
-export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
-ulimit -c 0
-exec /usr/bin/quickshell --no-duplicate --path /usr/local/share/wedgewood-access/lock.qml
+# The standalone lock screen: always available, and the fallback whenever the shell can't
+# hold the lock.
+standalone() {
+    [ -n "$ack" ] && export WEDGEWOOD_BOOT_ACK="$ack"
+    [ -n "$1" ] && export NIRI_LOCK_REASON="$1"
+    # Use the real Unix account, not a login-name environment variable.
+    WEDGEWOOD_LOCK_ACCOUNT=$(/usr/bin/id -un)
+    export WEDGEWOOD_LOCK_ACCOUNT
+    export QT_QPA_PLATFORM=wayland QS_DISABLE_CRASH_HANDLER=1
+    ulimit -c 0
+    exec /usr/bin/quickshell --no-duplicate --path /usr/local/share/wedgewood-access/lock.qml
+}
+
+# The Wedgewood shell can hold the lock itself, morphing its island into the dialog. Set
+# WEDGEWOOD_SHELL_LOCK=0 to always use the standalone lock screen.
+shell_ipc() {
+    if [ -n "${WEDGEWOOD_SHELL_PATH:-}" ]; then
+        /usr/bin/quickshell ipc --path "$WEDGEWOOD_SHELL_PATH" call wedgewoodLock "$@"
+    else
+        /usr/bin/quickshell ipc call wedgewoodLock "$@"
+    fi 2>/dev/null
+}
+
+# Ask the shell to lock; prints its instance token. The shell answers "<token> <state>".
+shell_lock() {
+    out=$(shell_ipc lock "$1" "$ack") || return 1
+    set -- $out
+    [ "$#" -eq 2 ] || return 1
+    case $2 in locking|locked) printf '%s\n' "$1" ;; *) return 1 ;; esac
+}
+
+[ "${WEDGEWOOD_SHELL_LOCK:-1}" = 0 ] && standalone "$reason"
+
+token=
+if [ "$reason" = boot ]; then
+    # At startup, the shell may not be up yet.
+    tries=0
+    until token=$(shell_lock "$reason"); do
+        tries=$((tries + 1))
+        [ "$tries" -ge 25 ] && standalone "$reason"
+        sleep 0.2
+    done
+else
+    token=$(shell_lock "$reason") || standalone "$reason"
+fi
+
+# Watch the shell until it unlocks. If it goes away while locked (a crash or a restart),
+# Niri stays locked: hand the lock to the restarted shell, or else to the standalone screen.
+missing=0
+while sleep 1; do
+    if out=$(shell_ipc state); then
+        set -- $out
+        if [ "$#" -eq 2 ] && [ "$1" = "$token" ]; then
+            [ "$2" = unlocked ] && exit 0
+            missing=0
+            continue
+        fi
+        # A new shell instance: it doesn't hold the lock yet.
+        if new=$(shell_lock resume); then
+            token=$new
+            missing=0
+            continue
+        fi
+    fi
+    missing=$((missing + 1))
+    [ "$missing" -ge 4 ] && standalone resume
+done
